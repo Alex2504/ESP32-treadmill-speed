@@ -14,10 +14,25 @@
 
   Library needed (Arduino IDE > Library Manager): "NimBLE-Arduino" by h2zero, version 2.x
   Serial Monitor: 115200 baud, line ending "New Line". Type  h  for the menu.
+
+  Phone terminal: join Wi-Fi "TreadmillPod" (password 12345678). The page pops up by
+  itself (captive portal), or open http://192.168.4.1. Same menu as the Serial Monitor.
+
+  Tabs in this sketch:
+    TreadmillPod.ino  sensor, Bluetooth, menu, Wi-Fi (this file)
+    TeeLog.h          `out`: prints to USB serial AND to a log buffer for the web page
+    WebPage.h         the HTML/JavaScript page served to the phone
+
+  If the IDE says the sketch is too big: Tools > Partition Scheme > "Huge APP".
 */
 
 #include <NimBLEDevice.h>
 #include <Preferences.h>
+#include <WiFi.h>
+#include <WebServer.h>
+#include <DNSServer.h>
+#include "TeeLog.h"
+#include "WebPage.h"
 
 // ---------------- Pins ----------------
 const int SENSOR_PIN = 27;
@@ -43,6 +58,12 @@ const uint16_t UUID_MANUFACTURER    = 0x2A29;  // Manufacturer Name string
 const uint16_t APPEARANCE_RUNNING_SENSOR = 0x0440;  // "Running Walking Sensor" icon/category
 
 const char* DEVICE_NAME = "Treadmill Pod";
+
+// ---------------- Wi-Fi hotspot ----------------
+const char* AP_SSID     = "TreadmillPod";
+const char* AP_PASSWORD = "12345678";     // WPA2 needs at least 8 characters
+WebServer web(80);                        // port 80 = normal http://
+DNSServer dns;                            // answers every name with our IP (captive portal)
 
 // ---------------- Settings stored in NVS (survive power-off) ----------------
 Preferences prefs;
@@ -134,10 +155,10 @@ float speedToSendMps() {
 // =====================================================================
 class PodServerCallbacks : public NimBLEServerCallbacks {
   void onConnect(NimBLEServer* server, NimBLEConnInfo& info) override {
-    Serial.printf("[BLE] Watch connected: %s\n", info.getAddress().toString().c_str());
+    out.printf("[BLE] Watch connected: %s\n", info.getAddress().toString().c_str());
   }
   void onDisconnect(NimBLEServer* server, NimBLEConnInfo& info, int reason) override {
-    Serial.printf("[BLE] Disconnected (reason %d), advertising again\n", reason);
+    out.printf("[BLE] Disconnected (reason %d), advertising again\n", reason);
     NimBLEDevice::startAdvertising();
   }
 };
@@ -179,7 +200,7 @@ void setupBle() {
   adv->addServiceUUID(NimBLEUUID(UUID_RSC_SERVICE));
   adv->enableScanResponse(true);
   adv->start();
-  Serial.println("[BLE] Advertising as \"Treadmill Pod\"");
+  out.println("[BLE] Advertising as \"Treadmill Pod\"");
 }
 
 // RSC Measurement packet (4 bytes):
@@ -208,17 +229,18 @@ void sendToWatch() {
 //  Serial calibration menu
 // =====================================================================
 void printHelp() {
-  Serial.println();
-  Serial.println("=== Treadmill Pod menu ===");
-  Serial.println("  s          status");
-  Serial.println("  t          lap test on/off (prints every tape pass)");
-  Serial.println("  L 3.05     set belt loop length in metres (saved)");
-  Serial.println("  d 10.0     compare: type what the treadmill display shows (km/h)");
-  Serial.println("  cad 0      cadence value sent to the watch (saved)");
-  Serial.println("  sim 10.0   send a fake speed in km/h to test the watch (sim 0 = off)");
-  Serial.println("  r          reset lap counter");
-  Serial.println("  h          this help");
-  Serial.println();
+  out.println();
+  out.println("=== Treadmill Pod menu ===");
+  out.println("  s          status");
+  out.println("  t          lap test on/off (prints every tape pass)");
+  out.println("  L 3.05     set belt loop length in metres (saved)");
+  out.println("  d 10.0     compare: type what the treadmill display shows (km/h)");
+  out.println("  cad 0      cadence value sent to the watch (saved)");
+  out.println("  sim 10.0   send a fake speed in km/h to test the watch (sim 0 = off)");
+  out.println("  r          reset lap counter");
+  out.println("  h          this help");
+  out.printf ("Phone: join Wi-Fi \"%s\" (password %s), open http://192.168.4.1\n", AP_SSID, AP_PASSWORD);
+  out.println();
 }
 
 void printStatus() {
@@ -227,27 +249,30 @@ void printStatus() {
   portEXIT_CRITICAL(&mux);
   float kmh = measuredSpeedMps() * 3.6f;
 
-  Serial.println();
-  Serial.printf("Belt length : %.3f m\n", beltLengthM);
-  Serial.printf("Debounce    : %lu ms lockout (max %.0f km/h)\n",
+  out.println();
+  out.printf("Belt length : %.3f m\n", beltLengthM);
+  out.printf("Debounce    : %lu ms lockout (max %.0f km/h)\n",
                 (unsigned long)(minGapUs / 1000), MAX_SPEED_KMH);
-  Serial.printf("Laps        : %lu  (%.1f m)\n", (unsigned long)laps, laps * beltLengthM);
-  Serial.printf("Sensor speed: %.2f km/h\n", kmh);
+  out.printf("Laps        : %lu  (%.1f m)\n", (unsigned long)laps, laps * beltLengthM);
+  out.printf("Sensor speed: %.2f km/h\n", kmh);
   if (kmh > 0.5f) {
     float paceMin = 60.0f / kmh;   // minutes per km
     int m = (int)paceMin;
     int s = (int)((paceMin - m) * 60.0f + 0.5f);
     if (s == 60) { m++; s = 0; }
-    Serial.printf("Pace        : %d:%02d /km\n", m, s);
+    out.printf("Pace        : %d:%02d /km\n", m, s);
   }
-  Serial.printf("Cadence sent: %u\n", cadencePlaceholder);
-  Serial.printf("Simulation  : %s\n", simKmh > 0 ? String(simKmh, 1).c_str() : "off");
-  Serial.printf("Watch       : %s\n", bleServer->getConnectedCount() > 0 ? "connected" : "not connected");
-  Serial.println();
+  out.printf("Cadence sent: %u\n", cadencePlaceholder);
+  out.printf("Simulation  : %s\n", simKmh > 0 ? String(simKmh, 1).c_str() : "off");
+  out.printf("Watch       : %s\n", bleServer->getConnectedCount() > 0 ? "connected" : "not connected");
+  out.printf("Wi-Fi       : \"%s\", %d phone(s), http://%s\n",
+             AP_SSID, WiFi.softAPgetStationNum(), WiFi.softAPIP().toString().c_str());
+  out.println();
 }
 
 void runCommand(String line) {
   line.trim();
+  out.printf("> %s\n", line.c_str());   // echo, so both terminals show what was typed
   int space  = line.indexOf(' ');
   String cmd = (space < 0) ? line : line.substring(0, space);
   String arg = (space < 0) ? ""   : line.substring(space + 1);
@@ -262,49 +287,49 @@ void runCommand(String line) {
     printStatus();
   } else if (cmd == "t") {
     lapTest = !lapTest;
-    Serial.printf("Lap test %s\n", lapTest ? "ON: pass the tape and watch the count" : "OFF");
+    out.printf("Lap test %s\n", lapTest ? "ON: pass the tape and watch the count" : "OFF");
   } else if (cmd == "l") {
     if (!hasArg || value < 0.5f || value > 10.0f) {
-      Serial.println("Usage: L 3.05   (whole belt loop, in metres)");
+      out.println("Usage: L 3.05   (whole belt loop, in metres)");
       return;
     }
     beltLengthM = value;
     saveSettings();
     updateLockout();
-    Serial.printf("Belt length set to %.3f m and saved. Debounce lockout now %lu ms.\n",
+    out.printf("Belt length set to %.3f m and saved. Debounce lockout now %lu ms.\n",
                   beltLengthM, (unsigned long)(minGapUs / 1000));
   } else if (cmd == "d") {
     if (!hasArg || value <= 0) {
-      Serial.println("Usage: d 10.0   (the speed the treadmill display shows, km/h)");
+      out.println("Usage: d 10.0   (the speed the treadmill display shows, km/h)");
       return;
     }
     float measured = measuredSpeedMps() * 3.6f;
     if (measured <= 0) {
-      Serial.println("No belt speed yet: start the treadmill and wait a few laps.");
+      out.println("No belt speed yet: start the treadmill and wait a few laps.");
       return;
     }
     float err = (value - measured) / measured * 100.0f;
-    Serial.printf("Display %.2f km/h, sensor %.2f km/h -> display reads %+.1f%% %s\n",
+    out.printf("Display %.2f km/h, sensor %.2f km/h -> display reads %+.1f%% %s\n",
                   value, measured, err, err >= 0 ? "high" : "low");
   } else if (cmd == "cad") {
     if (!hasArg || value < 0 || value > 255) {
-      Serial.println("Usage: cad 0   (0..255 steps per minute)");
+      out.println("Usage: cad 0   (0..255 steps per minute)");
       return;
     }
     cadencePlaceholder = (uint8_t)value;
     saveSettings();
-    Serial.printf("Cadence placeholder set to %u and saved.\n", cadencePlaceholder);
+    out.printf("Cadence placeholder set to %u and saved.\n", cadencePlaceholder);
   } else if (cmd == "sim") {
     simKmh = (value > 0) ? value : 0;
-    if (simKmh > 0) Serial.printf("SIMULATION: sending %.1f km/h to the watch\n", simKmh);
-    else            Serial.println("Simulation off: sending the real sensor speed");
+    if (simKmh > 0) out.printf("SIMULATION: sending %.1f km/h to the watch\n", simKmh);
+    else            out.println("Simulation off: sending the real sensor speed");
   } else if (cmd == "r") {
     portENTER_CRITICAL(&mux);
     lapCount = 0;
     portEXIT_CRITICAL(&mux);
-    Serial.println("Lap counter reset.");
+    out.println("Lap counter reset.");
   } else {
-    Serial.printf("Unknown command '%s'. Type h for help.\n", cmd.c_str());
+    out.printf("Unknown command '%s'. Type h for help.\n", cmd.c_str());
   }
 }
 
@@ -321,12 +346,96 @@ void handleSerial() {
 }
 
 // =====================================================================
+//  Wi-Fi hotspot + web terminal
+// =====================================================================
+// GET /  -> the page
+void handleRoot() {
+  web.sendHeader("Cache-Control", "no-store");
+  web.send(200, "text/html", WEB_PAGE);
+}
+
+// GET /poll?from=N  -> new log text since position N, plus live status, as JSON:
+// {"next":1234,"restarted":false,"kmh":10.00,"sim":true,"watch":true,"laps":0,"log":"..."}
+void handlePoll() {
+  static char chunk[LOG_SIZE];   // static: 4 KB is too big for the stack
+  uint32_t from = strtoul(web.arg("from").c_str(), nullptr, 10);
+  uint32_t next;
+  bool restarted;
+  size_t n = logRead(from, chunk, &next, &restarted);
+
+  portENTER_CRITICAL(&mux);
+  uint32_t laps = lapCount;
+  portEXIT_CRITICAL(&mux);
+
+  String json;
+  json.reserve(n + 200);
+  json += "{\"next\":";      json += next;
+  json += ",\"restarted\":"; json += restarted ? "true" : "false";
+  json += ",\"kmh\":";       json += String(speedToSendMps() * 3.6f, 2);
+  json += ",\"sim\":";       json += (simKmh > 0) ? "true" : "false";
+  json += ",\"watch\":";     json += (bleServer->getConnectedCount() > 0) ? "true" : "false";
+  json += ",\"laps\":";      json += laps;
+  json += ",\"log\":\"";
+  for (size_t i = 0; i < n; i++) {        // JSON strings need a few characters escaped
+    char c = chunk[i];
+    switch (c) {
+      case '"':  json += "\\\""; break;
+      case '\\': json += "\\\\"; break;
+      case '\n': json += "\\n";  break;
+      case '\t': json += "\\t";  break;
+      default:   if ((uint8_t)c >= 0x20) json += c;   // drop other control characters
+    }
+  }
+  json += "\"}";
+
+  web.sendHeader("Cache-Control", "no-store");
+  web.send(200, "application/json", json);
+}
+
+// GET /cmd?c=L%203.05  -> run a menu command, exactly as if typed in the Serial Monitor
+void handleCmd() {
+  String c = web.arg("c");
+  c.trim();
+  if (c.length() > 0 && c.length() <= 40) runCommand(c);
+  web.sendHeader("Cache-Control", "no-store");
+  web.send(204);   // 204 = "done, nothing to send back"
+}
+
+// Any other address (including the phone's "do I have internet?" check) -> our page.
+// This redirect is what makes the phone show the "Sign in to network" popup.
+void handleNotFound() {
+  web.sendHeader("Location", String("http://") + WiFi.softAPIP().toString() + "/", true);
+  web.send(302, "text/plain", "");
+}
+
+void setupWifi() {
+  WiFi.mode(WIFI_AP);
+  if (!WiFi.softAP(AP_SSID, AP_PASSWORD)) {
+    out.println("[WiFi] Could not start the hotspot!");
+    return;
+  }
+  delay(100);
+  IPAddress ip = WiFi.softAPIP();      // 192.168.4.1 by default
+
+  dns.start(53, "*", ip);              // port 53 = DNS; "*" = every name
+
+  web.on("/",     handleRoot);
+  web.on("/poll", handlePoll);
+  web.on("/cmd",  handleCmd);
+  web.onNotFound(handleNotFound);
+  web.begin();
+
+  out.printf("[WiFi] Hotspot \"%s\" up, page at http://%s\n", AP_SSID, ip.toString().c_str());
+}
+
+// =====================================================================
 //  Arduino entry points
 // =====================================================================
 void setup() {
   Serial.begin(115200);
+  logBegin();                     // before the first print, so the web log has everything
   delay(300);
-  Serial.println("\nTreadmill Pod starting...");
+  out.println("\nTreadmill Pod starting...");
 
   loadSettings();
   updateLockout();
@@ -336,6 +445,7 @@ void setup() {
   attachInterrupt(digitalPinToInterrupt(SENSOR_PIN), onMark, FALLING);
 
   setupBle();
+  setupWifi();
   printStatus();
   printHelp();
 }
@@ -344,8 +454,10 @@ void loop() {
   // 1. LED on while the tape is under the sensor
   digitalWrite(LED_PIN, digitalRead(SENSOR_PIN) == LOW);
 
-  // 2. Menu commands from the Serial Monitor
+  // 2. Menu commands from the Serial Monitor, and the phone
   handleSerial();
+  dns.processNextRequest();
+  web.handleClient();
 
   // 3. Lap test printout
   static uint32_t lastShownLap = 0;
@@ -356,9 +468,9 @@ void loop() {
     portEXIT_CRITICAL(&mux);
     if (laps != lastShownLap) {
       lastShownLap = laps;
-      if (p > 0) Serial.printf("Lap %lu   period %.3f s   -> %.2f km/h\n",
+      if (p > 0) out.printf("Lap %lu   period %.3f s   -> %.2f km/h\n",
                                (unsigned long)laps, p / 1e6f, beltLengthM / (p / 1e6f) * 3.6f);
-      else       Serial.printf("Lap %lu   (first pass, no period yet)\n", (unsigned long)laps);
+      else       out.printf("Lap %lu   (first pass, no period yet)\n", (unsigned long)laps);
     }
   }
 
