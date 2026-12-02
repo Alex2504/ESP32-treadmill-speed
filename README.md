@@ -43,8 +43,9 @@ safe to just pull the plug.
 | OUT / S | GPIO 27 |
 
 Mount the sensor 2–10 mm from the belt surface. Turn the module's potentiometer until its
-LED is off over the belt and on over the tape. The ESP32's on-board LED (GPIO 2) mirrors
-the sensor, which helps with alignment.
+LED is off over the belt and on over the tape. The module's LED shows the raw signal. The
+ESP32's on-board blue LED (GPIO 2) blinks once (100 ms) for every lap that got through the
+debounce, so you can see what is actually counted.
 
 ## Building
 

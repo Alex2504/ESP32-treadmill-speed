@@ -36,7 +36,8 @@
 
 // ---------------- Pins ----------------
 const int SENSOR_PIN = 27;
-const int LED_PIN    = 2;     // on-board blue LED mirrors the sensor (for alignment)
+const int LED_PIN    = 2;     // on-board blue LED: one short blink per counted lap
+const uint32_t LED_BLINK_MS = 100;  // how long each blink lasts
 
 // ---------------- Timing ----------------
 // Debounce: a real lap can never be shorter than  belt length / max belt speed.
@@ -451,8 +452,25 @@ void setup() {
 }
 
 void loop() {
-  // 1. LED on while the tape is under the sensor
-  digitalWrite(LED_PIN, digitalRead(SENSOR_PIN) == LOW);
+  // 1. Blink the LED once for every lap that got through the debounce.
+  //    No delay(): we note WHEN it went on and switch it off on a later pass
+  //    through loop(), so Bluetooth, Wi-Fi and the menu keep running meanwhile.
+  static uint32_t ledLap  = 0;
+  static uint32_t ledOnAt = 0;
+  static bool     ledOn   = false;
+  portENTER_CRITICAL(&mux);
+  uint32_t lapsNow = lapCount;
+  portEXIT_CRITICAL(&mux);
+  if (lapsNow != ledLap) {                     // a new lap was counted
+    ledLap  = lapsNow;
+    ledOnAt = millis();
+    ledOn   = true;
+    digitalWrite(LED_PIN, HIGH);
+  }
+  if (ledOn && millis() - ledOnAt >= LED_BLINK_MS) {
+    ledOn = false;
+    digitalWrite(LED_PIN, LOW);
+  }
 
   // 2. Menu commands from the Serial Monitor, and the phone
   handleSerial();
