@@ -4,7 +4,8 @@ Measures the real belt speed of a treadmill with an infrared reflective sensor a
 broadcasts it over Bluetooth Low Energy as a standard **Running Speed and Cadence (RSC)**
 foot pod, so a Garmin watch (or any RSC-capable device) can use it for treadmill runs.
 
-> **Status:** first version, not yet tested on hardware.
+> **Status:** compiles and runs on an ESP32 WROOM-32. Bluetooth confirmed with a Garmin
+> fenix 8 (`sim 10` → 6:00 /km). The belt sensor has not been tested on a treadmill yet.
 
 ## How it works
 
@@ -14,6 +15,11 @@ once per belt revolution. The ESP32 times each lap with an interrupt:
 ```
 speed (m/s) = belt loop length / lap time
 ```
+
+**Debouncing:** the sensor's comparator chatters as each edge of the tape passes. Because a
+real lap can never be shorter than `belt length / 25 km/h`, any falling edge within 80 % of
+that time after an accepted lap is ignored. This lockout is recalculated whenever the belt
+length changes, and it also filters the trailing-edge chatter at very low belt speeds.
 
 The only calibration value is the **belt loop length**, stored in the ESP32's NVS flash
 (`Preferences`), so it survives power-off. The board has no OS or filesystem, so it is

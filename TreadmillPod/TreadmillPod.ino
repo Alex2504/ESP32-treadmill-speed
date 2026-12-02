@@ -24,7 +24,12 @@ const int SENSOR_PIN = 27;
 const int LED_PIN    = 2;     // on-board blue LED mirrors the sensor (for alignment)
 
 // ---------------- Timing ----------------
-const uint32_t MIN_GAP_US = 100000;   // ignore edges closer than 100 ms (comparator flicker)
+// Debounce: a real lap can never be shorter than  belt length / max belt speed.
+// Any falling edge sooner than LOCKOUT_FRACTION of that is physically impossible,
+// so it must be comparator chatter (leading OR trailing edge of the tape).
+const float    MAX_SPEED_KMH    = 25.0;   // fastest any treadmill belt will go
+const float    LOCKOUT_FRACTION = 0.8;    // lockout = 80% of the shortest possible lap
+const uint32_t MIN_LOCKOUT_US   = 50000;  // never lock out less than 50 ms
 const uint32_t TIMEOUT_US = 3000000;  // no lap for 3 s  => belt is stopped
 const uint32_t NOTIFY_MS  = 1000;     // send a measurement to the watch once per second
 
@@ -48,6 +53,7 @@ uint8_t cadencePlaceholder = 0;     // cadence value sent to the watch   (comman
 volatile uint32_t lastMarkUs = 0;   // micros() of the last tape pass
 volatile uint32_t periodUs   = 0;   // time of the last full lap
 volatile uint32_t lapCount   = 0;   // laps since power-on (or reset)
+volatile uint32_t minGapUs   = 100000;  // debounce lockout, set by updateLockout()
 portMUX_TYPE mux = portMUX_INITIALIZER_UNLOCKED;
 
 // ---------------- Runtime state ----------------
@@ -64,7 +70,7 @@ void IRAM_ATTR onMark() {
   uint32_t now = micros();
   portENTER_CRITICAL_ISR(&mux);
   uint32_t gap = now - lastMarkUs;
-  if (gap >= MIN_GAP_US) {                  // a real lap, not flicker
+  if (gap >= minGapUs) {                    // a real lap, not chatter
     if (lastMarkUs != 0) periodUs = gap;    // need two passes to know a period
     lastMarkUs = now;
     lapCount++;
@@ -87,6 +93,16 @@ void saveSettings() {            // called ONLY when a setting changes
   prefs.putFloat("belt", beltLengthM);
   prefs.putUChar("cad", cadencePlaceholder);
   prefs.end();
+}
+
+// Recalculate the debounce lockout from the belt length (call after it changes)
+void updateLockout() {
+  float shortestLapS = beltLengthM / (MAX_SPEED_KMH / 3.6f);
+  uint32_t us = (uint32_t)(shortestLapS * LOCKOUT_FRACTION * 1e6f);
+  if (us < MIN_LOCKOUT_US) us = MIN_LOCKOUT_US;
+  portENTER_CRITICAL(&mux);
+  minGapUs = us;
+  portEXIT_CRITICAL(&mux);
 }
 
 // =====================================================================
@@ -213,6 +229,8 @@ void printStatus() {
 
   Serial.println();
   Serial.printf("Belt length : %.3f m\n", beltLengthM);
+  Serial.printf("Debounce    : %lu ms lockout (max %.0f km/h)\n",
+                (unsigned long)(minGapUs / 1000), MAX_SPEED_KMH);
   Serial.printf("Laps        : %lu  (%.1f m)\n", (unsigned long)laps, laps * beltLengthM);
   Serial.printf("Sensor speed: %.2f km/h\n", kmh);
   if (kmh > 0.5f) {
@@ -252,7 +270,9 @@ void runCommand(String line) {
     }
     beltLengthM = value;
     saveSettings();
-    Serial.printf("Belt length set to %.3f m and saved.\n", beltLengthM);
+    updateLockout();
+    Serial.printf("Belt length set to %.3f m and saved. Debounce lockout now %lu ms.\n",
+                  beltLengthM, (unsigned long)(minGapUs / 1000));
   } else if (cmd == "d") {
     if (!hasArg || value <= 0) {
       Serial.println("Usage: d 10.0   (the speed the treadmill display shows, km/h)");
@@ -309,6 +329,7 @@ void setup() {
   Serial.println("\nTreadmill Pod starting...");
 
   loadSettings();
+  updateLockout();
 
   pinMode(LED_PIN, OUTPUT);
   pinMode(SENSOR_PIN, INPUT_PULLUP);
