@@ -23,7 +23,8 @@
     TeeLog.h          `out`: prints to USB serial AND to a log buffer for the web page
     WebPage.h         the HTML/JavaScript page served to the phone
 
-  If the IDE says the sketch is too big: Tools > Partition Scheme > "Huge APP".
+  Partition scheme: Tools > Partition Scheme > "Minimal SPIFFS (1.9MB APP with OTA)".
+  The default scheme is too small for Wi-Fi + Bluetooth. Minimal SPIFFS also keeps OTA possible.
 */
 
 #include <NimBLEDevice.h>

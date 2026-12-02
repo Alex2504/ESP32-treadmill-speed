@@ -73,7 +73,9 @@ phone show its "sign in to network" popup. Every print goes through `out` (`TeeL
 `/poll?from=N` twice per second for new text and sends commands with `/cmd?c=...`.
 
 Wi-Fi and Bluetooth share the ESP32's 2.4 GHz radio and both stay on all the time.
-If the sketch is too big to upload, choose *Tools → Partition Scheme → Huge APP*.
+The sketch is about 1.27 MB, which is too big for the default partition scheme. Choose
+*Tools → Partition Scheme → Minimal SPIFFS (1.9MB APP with OTA/190KB SPIFFS)*. It has room
+to grow and keeps the second app slot that over-the-air (OTA) updates need.
 
 ## Calibration menu (Serial Monitor, 115200 baud, line ending "New Line")
 
