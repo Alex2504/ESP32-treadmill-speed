@@ -1,0 +1,81 @@
+# ESP32 Treadmill Speed – Bluetooth Foot Pod
+
+Measures the real belt speed of a treadmill with an infrared reflective sensor and
+broadcasts it over Bluetooth Low Energy as a standard **Running Speed and Cadence (RSC)**
+foot pod, so a Garmin watch (or any RSC-capable device) can use it for treadmill runs.
+
+> **Status:** first version, not yet tested on hardware.
+
+## How it works
+
+A strip of white or reflective tape on the (dark) belt passes under a TCRT5000 sensor
+once per belt revolution. The ESP32 times each lap with an interrupt:
+
+```
+speed (m/s) = belt loop length / lap time
+```
+
+The only calibration value is the **belt loop length**, stored in the ESP32's NVS flash
+(`Preferences`), so it survives power-off. The board has no OS or filesystem, so it is
+safe to just pull the plug.
+
+## Hardware
+
+| Part | Notes |
+|---|---|
+| ESP32 dev board (ESP-WROOM-32) | e.g. ELEGOO USB-C, CP2102 USB-serial |
+| KY-033 / TCRT5000 IR reflective module | digital output, LOW when reflection seen |
+| White or reflective tape | 2–5 cm strip across the belt |
+| Jumper wires, USB power supply | any phone charger works |
+
+### Wiring
+
+| KY-033 | ESP32 |
+|---|---|
+| VCC | **3V3** (not 5V – the ESP32 pins are 3.3 V only) |
+| GND | GND |
+| OUT / S | GPIO 27 |
+
+Mount the sensor 2–10 mm from the belt surface. Turn the module's potentiometer until its
+LED is off over the belt and on over the tape. The ESP32's on-board LED (GPIO 2) mirrors
+the sensor, which helps with alignment.
+
+## Building
+
+1. Arduino IDE → Boards Manager → install **esp32 by Espressif Systems**.
+2. Library Manager → install **NimBLE-Arduino** by h2zero, version **2.x**.
+3. Open `TreadmillPod/TreadmillPod.ino`, select **ESP32 Dev Module** and your port, upload.
+   If the upload hangs on `Connecting...`, hold the **BOOT** button.
+
+## Calibration menu (Serial Monitor, 115200 baud, line ending "New Line")
+
+| Command | Action |
+|---|---|
+| `s` | status: speed, pace, laps, distance, watch connection |
+| `t` | lap test on/off – prints every tape pass (check: exactly 1 per lap) |
+| `L 3.05` | set belt loop length in metres (saved) |
+| `d 10.0` | compare with the treadmill display (km/h) – shows how far off it is |
+| `cad 0` | cadence value sent to the watch (saved) |
+| `sim 10.0` | send a fake speed to test pairing without the treadmill (`sim 0` = off) |
+| `r` | reset lap counter |
+| `h` | help |
+
+## Bluetooth details
+
+- Advertises as **"Treadmill Pod"**, appearance *Running Walking Sensor* (0x0440).
+- Service `0x1814` Running Speed and Cadence:
+  - `0x2A53` RSC Measurement (notify, 1 Hz): `flags, speed (uint16, 1/256 m/s, little-endian), cadence (uint8)`
+  - `0x2A54` RSC Feature (read): walking/running status supported
+  - `0x2A5D` Sensor Location (read): top of shoe
+- Service `0x180A` Device Information (manufacturer name).
+
+The belt sensor cannot measure cadence, so a placeholder (default 0) is sent.
+Total distance is not sent; the watch integrates speed.
+
+## Suggested test order
+
+1. Upload, type `s`.
+2. `sim 10`, pair the watch as a foot pod, start a treadmill run → should show 6:00 /km.
+3. Wire the sensor, `t`, pass the tape by hand → one count per pass.
+4. Mount on the treadmill, measure the belt loop, `L <length>`, `sim 0`, compare with `d`.
+5. Set the watch's foot pod calibration factor to 100 %.
