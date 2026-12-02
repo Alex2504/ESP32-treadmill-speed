@@ -53,6 +53,27 @@ the sensor, which helps with alignment.
 3. Open `TreadmillPod/TreadmillPod.ino`, select **ESP32 Dev Module** and your port, upload.
    If the upload hangs on `Connecting...`, hold the **BOOT** button.
 
+## Phone terminal (no PC needed)
+
+The ESP32 also creates its own Wi-Fi hotspot:
+
+- Network **TreadmillPod**, password **12345678**
+- When you join it, the page should pop up by itself (captive portal). If it doesn't, open
+  **http://192.168.4.1**.
+- The page shows live speed, pace, laps and watch connection, a log of everything the
+  firmware prints, a command box and quick buttons. It is the same menu as the Serial
+  Monitor, and both terminals show the same output.
+- Your phone may warn that the network has no internet. Choose to stay connected.
+
+How it works: `WiFi.softAP` makes the ESP32 the access point, `WebServer` serves the page
+(`WebPage.h`), and `DNSServer` answers every hostname with 192.168.4.1, which makes the
+phone show its "sign in to network" popup. Every print goes through `out` (`TeeLog.h`), a
+`Print` object that writes to USB serial and to a 4 KB ring buffer. The page polls
+`/poll?from=N` twice per second for new text and sends commands with `/cmd?c=...`.
+
+Wi-Fi and Bluetooth share the ESP32's 2.4 GHz radio and both stay on all the time.
+If the sketch is too big to upload, choose *Tools → Partition Scheme → Huge APP*.
+
 ## Calibration menu (Serial Monitor, 115200 baud, line ending "New Line")
 
 | Command | Action |
